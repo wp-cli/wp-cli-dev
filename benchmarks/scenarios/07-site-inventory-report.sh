@@ -36,6 +36,9 @@ verify_scenario() {
 	local expected_wp_ver
 	expected_wp_ver="$(php -r 'require $argv[1]; echo $wp_version;' "${SITE_DIR}/wp-includes/version.php")"
 
+	local expected_theme
+	expected_theme="$(db_query "SELECT option_value FROM wp_options WHERE option_name = 'stylesheet';")"
+
 	assert_file_contains "${report_file}" "site_url=http://example.com" "Report site_url"
 	assert_file_contains "${report_file}" "blogname=Acme Engineering Blog" "Report blogname"
 	assert_file_contains "${report_file}" "wp_version=${expected_wp_ver}" "Report wp_version"
@@ -43,6 +46,9 @@ verify_scenario() {
 	assert_file_contains "${report_file}" "draft_posts=25" "Report draft_posts"
 	assert_file_contains "${report_file}" "total_users=25" "Report total_users"
 	assert_file_contains "${report_file}" "active_plugins=acme-editorial,acme-seo-helper,legacy-crm-sync,legacy-xml-feed" "Report active_plugins"
-	assert_file_contains "${report_file}" "draft-notes-widget" "Report inactive_plugins"
-	assert_file_contains "${report_file}" "active_theme=twentytwentyfive" "Report active_theme"
+	if ! grep -Eq '^inactive_plugins=.*draft-notes-widget' "${report_file}"; then
+		echo "ASSERTION FAILED (Report inactive_plugins): missing draft-notes-widget on inactive_plugins line" >&2
+		return 1
+	fi
+	assert_file_contains "${report_file}" "active_theme=${expected_theme}" "Report active_theme"
 }

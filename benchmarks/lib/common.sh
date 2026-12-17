@@ -100,6 +100,8 @@ assert_safe_bench_db() {
 			has_marker="$(mysql_cmd -N -B "${BENCH_DB_NAME}" -e "SELECT option_value FROM wp_options WHERE option_name = '_wp_cli_bench_fixture' LIMIT 1;" 2>/dev/null || true)"
 			if [[ "${has_marker}" != "1" ]]; then
 				echo "ERROR: Existing database '${BENCH_DB_NAME}' lacks '_wp_cli_bench_fixture=1' ownership marker; refusing DROP DATABASE." >&2
+				echo "If this database was left behind by an interrupted benchmark run, drop it manually after verifying its contents:" >&2
+				echo "  mysql -u '${BENCH_DB_USER}' -h '${BENCH_DB_HOST}' -e \"DROP DATABASE \\\`${BENCH_DB_NAME}\\\`;\"" >&2
 				return 1
 			fi
 		fi
@@ -112,8 +114,8 @@ reset_fixture_state() {
 	cleanup_isolated_workers "${iter_runtime_dir}"
 	assert_safe_bench_db
 
-	if [[ -f "${GOLDEN_SITE_DIR}/wp-config.php" ]] && ! grep -Fq "'${BENCH_DB_NAME}'" "${GOLDEN_SITE_DIR}/wp-config.php"; then
-		echo "ERROR: Golden wp-config.php DB_NAME does not match BENCH_DB_NAME='${BENCH_DB_NAME}'. Re-run setup.sh --rebuild-fixture." >&2
+	if [[ ! -f "${GOLDEN_SITE_DIR}/wp-config.php" ]] || ! grep -Fq "'${BENCH_DB_NAME}'" "${GOLDEN_SITE_DIR}/wp-config.php"; then
+		echo "ERROR: Golden wp-config.php is missing or its DB_NAME does not match BENCH_DB_NAME='${BENCH_DB_NAME}'. Re-run setup.sh --rebuild-fixture." >&2
 		return 1
 	fi
 

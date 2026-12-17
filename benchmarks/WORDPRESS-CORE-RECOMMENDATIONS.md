@@ -4,20 +4,20 @@ During profiling of the 10 common WP-CLI site-administrator scenarios (PHP 8.5.4
 
 ---
 
-## 1. Eager Loading of ~530 PHP Files in `wp-settings.php` (No Autoloader)
+## 1. Eager Loading of ~530 PHP Files in `wp-settings.php` & `wp-admin/includes/` (No Autoloader)
 
 ### Measurement
-- On our benchmark fixture (4 synthetic plugins + `twentytwentyfive`), a single cold WordPress load executes **~530 PHP files** in `wp-settings.php` unconditionally, plus WP-CLI itself unconditionally loads `wp-admin/includes/admin.php` (29 files) in `Runner::load_wordpress()` (even in ordinary CLI context).
-- **Uncached (default PHP CLI with `opcache.enable_cli=Off`)**: ~150 ms per cold invocation (~104 ms before `muplugins_loaded`, ~36 ms through `init`/`wp_loaded`, plus ~18 ms for `wp-admin/includes/admin.php`).
-- **With OPcache file cache (`opcache.file_cache_only=1`)**: drops to ~37 ms (~3.5x faster), but top-level procedural setup and class registration still run on every cold process.
+- On our benchmark fixture (4 synthetic plugins + `twentytwentyfive`), a single cold WordPress load executes **~500 PHP files** in `wp-settings.php` (`wp-includes/`, active plugins, and theme), plus WP-CLI itself unconditionally loads `wp-admin/includes/admin.php` (~30 files) in `Runner::load_wordpress()` even in ordinary CLI context (**~530 files total**).
+- **Uncached (default PHP CLI with `opcache.enable_cli=Off`)**: ~158 ms per cold invocation (~104 ms before `muplugins_loaded`, ~36 ms through `init`/`wp_loaded`, plus ~18 ms for `wp-admin/includes/admin.php`).
+- **With OPcache file cache (`opcache.file_cache_only=1`)**: drops to ~37 ms (~4.3x faster), though top-level procedural setup and class registration still run on every cold process.
 
 ### Suggested Core Patch
 - Introduce a build-time classmap autoloader for `wp-includes/` classes that are unused on most CLI/REST requests (such as `WP_REST_*`, `WP_Block_*`, `WP_HTML_*`, `WP_Theme_JSON*`, `WP_Interactivity_API*`, `WP_Font_*`, `WP_Sitemaps*`, `WP_Customize_*`, `WP_Navigation_*`, and `WP_Widget_*`).
 - Pair with lazy loading of `wp-admin/includes/*.php` in Core and WP-CLI (`Runner.php`) so admin UI helpers are only loaded when called.
 
 ### Current WP-CLI Work-Around
-- Enabled PHP OPcache CLI file-based bytecode caching (`opcache.enable_cli=1`, `opcache.file_cache_only=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`, opt-out via `WP_CLI_DISABLE_OPCACHE=1`).
-- Added a copy-on-write fork worker (`WP_CLI\Worker\Server` / `Protocol`, opt-out via `WP_CLI_DISABLE_WORKER=1`) to amortize WordPress bootstrap across consecutive CLI invocations on the same site.
+- Enabled PHP OPcache CLI file-based bytecode caching (`opcache.enable_cli=1`, `opcache.file_cache_only=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`, owner-only `0700` dir, opt-out via `WP_CLI_DISABLE_OPCACHE=1`).
+- Added an opt-in copy-on-write fork worker (`WP_CLI\Worker\Server` / `Protocol`, enabled via `WP_CLI_ENABLE_WORKER=1`) to amortize WordPress bootstrap across consecutive CLI invocations on the same site.
 
 ---
 
@@ -45,9 +45,9 @@ For high-frequency CLI scripts that do not render blocks or query patterns/icons
 
 ## 3. `wp_cron()` / `_wp_cron()` Loopback Request Attempt on CLI `shutdown`
 
-### Measurement & Behavior
+### Behavior & Risk
 - In WordPress Core (`wp-includes/cron.php`), `wp_cron()` hooks `_wp_cron()` onto `shutdown`, which invokes `spawn_cron()` whenever scheduled events are due and the cron lock is clear.
-- Although `spawn_cron()` requests a non-blocking loopback (`blocking => false`, `timeout => 0.01`) and guards with a cron lock, Core itself documents that DNS resolution, TLS handshakes, or unreachable/slow local web servers can still stall shutdown well past 10 ms — and CLI processes should not be triggering web loopback pseudo-cron at all.
+- Although `spawn_cron()` requests a non-blocking loopback (`blocking => false`, `timeout => 0.01`) and guards with a cron lock, Core's own docblock notes that the timeout "may end up taking 1 second" — and CLI processes should not be triggering web loopback pseudo-cron at all.
 
 ### Suggested Core Patch
 Guard `wp_cron(): void` in `wp-includes/cron.php` against CLI execution (note the `void` return contract):
@@ -115,12 +115,12 @@ Under standard production MySQL 8.4 durability settings (`innodb_flush_log_at_tr
 Wrapping multi-entity WordPress CRUD loops in ad-hoc outer transactions from WP-CLI is **unsafe** because plugin hooks (`before_delete_post`, `save_post`, etc.) can trigger non-DB side effects (unlinking attachments, external HTTP calls, persistent object-cache repopulation, or `wp_die()`/`exit()`) before commit, and `START TRANSACTION` in MySQL implicitly commits any pre-existing outer transaction.
 
 Solving this cleanly belongs in **WordPress Core**:
-- Add savepoint-aware transaction support on `wpdb` (`begin_transaction()` / `commit()` / `rollback()` checking `@@in_transaction`) coupled with **post-commit cache invalidation & hook deferral** (`wp_after_commit` / transactional cache buffering) so single-entity compound writes (`wp_insert_post`, `wp_delete_post`, `wp_set_object_terms`, `wp_delete_comment`) flush the InnoDB log once without risking DB/cache divergence.
+- Add savepoint-aware transaction depth tracking on `wpdb` (`begin_transaction()` / `commit()` / `rollback()` checking `SELECT @@autocommit` for standard autocommit sessions and tracking nesting depth in PHP — note `@@in_transaction` is MariaDB-only and does not exist in MySQL) coupled with **post-commit cache invalidation & hook deferral** (`wp_after_commit` / transactional cache buffering) so single-entity compound writes (`wp_insert_post`, `wp_delete_post`, `wp_set_object_terms`, `wp_delete_comment`) flush the InnoDB log once without risking DB/cache divergence.
 - Provide bulk Core APIs for deleting revisions, spam comments, and unused terms (expanding on `wp_defer_term_counting()` and `wp_defer_comment_counting()`).
 
 ### Current WP-CLI Work-Around
-- `entity-command/src/WP_CLI/CommandWithDBObject.php` enables `wp_defer_comment_counting( true )` during multi-item batches (without wrapping hook-firing WordPress CRUD calls in unsafe cross-item SQL transactions).
-- `search-replace-command/src/Search_Replace_Command.php` wraps its **raw SQL** (hook-free, cache-free) chunked `$wpdb->update()` loop in a MySQL transaction only when `SELECT @@in_transaction = 0`, checking `COMMIT` success before counting updates and rolling back on error.
+- `entity-command/src/WP_CLI/CommandWithDBObject.php` enables `wp_defer_comment_counting( true )` during `_delete()` and multi-item `_update()` batches with a shutdown flush guard (without wrapping hook-firing WordPress CRUD calls in unsafe cross-item SQL transactions).
+- `search-replace-command/src/Search_Replace_Command.php` wraps its **raw SQL** (hook-free, cache-free) chunked `$wpdb->update()` loop in bounded MySQL transactions (`<= 256 KiB` per row, `<= 2 MiB` per batch) only when `mysqli` is active and `SELECT @@autocommit = 1`, tracking `$wpdb->dbh->thread_id` and rolling back + replaying uncommitted rows in autocommit mode on any error, deadlock, reconnect, or `COMMIT` failure.
 
 ---
 

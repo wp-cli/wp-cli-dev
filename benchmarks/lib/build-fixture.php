@@ -12,6 +12,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 global $wpdb;
 
+// Write ownership marker first so even an interrupted seed remains safely resettable.
+update_option( '_wp_cli_bench_fixture', '1', 'no' );
+
 // 1. Create deterministic synthetic plugins in wp-content/plugins/.
 $plugins_dir = WP_CONTENT_DIR . '/plugins';
 $plugins     = [
@@ -437,9 +440,6 @@ update_option(
 	],
 	'yes'
 );
-
-// Ownership marker verified by common.sh before any destructive DB reset.
-add_option( '_wp_cli_bench_fixture', '1', '', 'no' );
 
 // 25 expired transients and 15 active transients (+10 years so snapshot does not expire).
 $now         = time();

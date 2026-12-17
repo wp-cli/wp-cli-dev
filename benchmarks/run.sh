@@ -113,13 +113,14 @@ for scenario_file in "${SCENARIO_FILES[@]}"; do
 		(
 			cd "${SITE_DIR}"
 			export PATH="${WP_SHIM_DIR}:${PATH}"
+			export WP_CLI_CONFIG_PATH="/dev/null"
 			export WP_CLI_CACHE_DIR="${BENCH_CACHE_DIR}"
 			export WP_CLI_PACKAGES_DIR="${RUNTIME_DIR}/empty-packages"
 			export WP_CLI_WORKER_DIR="${ITER_WORKER_DIR}"
 			export XDG_RUNTIME_DIR="${iter_xdg}"
 			export TMPDIR="${iter_tmp}"
 			export OUTPUT_DIR="${OUTPUT_DIR}"
-			run_scenario
+			run_scenario </dev/null
 		)
 		t1="$(now_ns)"
 
@@ -206,6 +207,11 @@ $summary = [
 	"target"              => $targetDesc,
 	"runs_per_scenario"   => $runs,
 	"cold_cache"          => $coldCache,
+	"env"                 => [
+		"WP_CLI_ENABLE_WORKER"  => getenv("WP_CLI_ENABLE_WORKER") ?: null,
+		"WP_CLI_DISABLE_WORKER" => getenv("WP_CLI_DISABLE_WORKER") ?: null,
+		"WP_CLI_DISABLE_OPCACHE"=> getenv("WP_CLI_DISABLE_OPCACHE") ?: null,
+	],
 	"scenario_count"      => $count,
 	"total_mean_ms"       => round($totalMeanSum, 2),
 	"avg_scenario_mean_ms"=> round($avgMean, 2),
