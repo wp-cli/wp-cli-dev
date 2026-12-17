@@ -219,6 +219,7 @@ if [[ ! -f "${GOLDEN_SQL}" || ! -d "${GOLDEN_SITE_DIR}/wp-includes" || "${REBUIL
 	# Prevent WP-CLI from walking up into the parent wp-cli-dev/wp-cli.yml.
 	printf '# Isolated benchmark WordPress site config\n' > "${GOLDEN_SITE_DIR}/wp-cli.yml"
 
+	assert_safe_bench_db
 	mysql_cmd -e "DROP DATABASE IF EXISTS \`${BENCH_DB_NAME}\`; CREATE DATABASE \`${BENCH_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
 	WP_BIN="${BUNDLE_DIR}/vendor/bin/wp"

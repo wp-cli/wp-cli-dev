@@ -1,102 +1,100 @@
 # WordPress Core Bottlenecks: Suggested Patches & Work-Arounds
 
-During profiling of the 10 common WP-CLI site-administrator scenarios (PHP 8.5.4, MySQL 8.4.13 with default `innodb_flush_log_at_trx_commit=1` and `sync_binlog=1`, WordPress 7.x-alpha), we measured where cold-start and per-command wall time is spent inside WordPress Core itself. Because our optimization work was strictly constrained to WP-CLI packages, WordPress Core was left unmodified — below are the Core bottlenecks worth addressing upstream, together with concrete patch sketches and immediate work-arounds.
+During profiling of the 10 common WP-CLI site-administrator scenarios (PHP 8.5.4, MySQL 8.4.13 with default `innodb_flush_log_at_trx_commit=1` and `sync_binlog=1`, WordPress 7.x-alpha), we measured where cold-start and per-command wall time is spent inside WordPress Core itself. WordPress Core was left unmodified throughout our benchmarking; below are the verified Core bottlenecks worth addressing upstream, together with safe patch sketches and practical work-arounds.
 
 ---
 
-## 1. Eager Loading of 533+ PHP Files in `wp-settings.php` (No Autoloader)
+## 1. Eager Loading of ~530 PHP Files in `wp-settings.php` (No Autoloader)
 
 ### Measurement
-- A single cold WordPress load (`wp-settings.php`) parses and executes **533 PHP files** unconditionally (plus **29 additional files** in `wp-admin/includes/admin.php` under `Context::ADMIN`).
-- **Uncached (default PHP CLI with `opcache.enable_cli=Off`)**: ~150 ms per invocation (~104 ms before `muplugins_loaded`, ~36 ms through `init`/`wp_loaded`, plus ~18 ms for `wp-admin/admin.php`).
-- **With OPcache file cache (`opcache.file_cache_only=1`)**: drops to ~37 ms (~3.5x faster), but still executes top-level procedural code and class definitions on every cold CLI boot.
+- On our benchmark fixture (4 synthetic plugins + `twentytwentyfive`), a single cold WordPress load executes **~530 PHP files** in `wp-settings.php` unconditionally, plus WP-CLI itself unconditionally loads `wp-admin/includes/admin.php` (29 files) in `Runner::load_wordpress()` (even in ordinary CLI context).
+- **Uncached (default PHP CLI with `opcache.enable_cli=Off`)**: ~150 ms per cold invocation (~104 ms before `muplugins_loaded`, ~36 ms through `init`/`wp_loaded`, plus ~18 ms for `wp-admin/includes/admin.php`).
+- **With OPcache file cache (`opcache.file_cache_only=1`)**: drops to ~37 ms (~3.5x faster), but top-level procedural setup and class registration still run on every cold process.
 
 ### Suggested Core Patch
-- Introduce a core classmap autoloader (generated at build time for `wp-includes/` classes such as `WP_REST_*`, `WP_Block_*`, `WP_HTML_*`, `WP_Theme_JSON*`, `WP_Interactivity_API*`, `WP_Font_*`, `WP_Sitemaps*`, `WP_Customize_*`, `WP_Navigation_*`, and `WP_Widget_*`) so classes unused during a CLI command are never loaded or compiled.
-- Similarly, defer loading unused `wp-admin/includes/*.php` files in `wp-admin/includes/admin.php` when `wp_doing_cli()` / `defined( 'WP_CLI' ) && WP_CLI` is true.
+- Introduce a build-time classmap autoloader for `wp-includes/` classes that are unused on most CLI/REST requests (such as `WP_REST_*`, `WP_Block_*`, `WP_HTML_*`, `WP_Theme_JSON*`, `WP_Interactivity_API*`, `WP_Font_*`, `WP_Sitemaps*`, `WP_Customize_*`, `WP_Navigation_*`, and `WP_Widget_*`).
+- Pair with lazy loading of `wp-admin/includes/*.php` in Core and WP-CLI (`Runner.php`) so admin UI helpers are only loaded when called.
 
 ### Current WP-CLI Work-Around
-- Enabled PHP OPcache CLI file-based bytecode caching (`opcache.enable_cli=1`, `opcache.file_cache_only=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`) in `wp-cli/bin/wp` and `wp-cli-bundle/utils/make-phar.php`.
-- Added a transparent copy-on-write fork worker (`WP_CLI\Worker\Server` / `Protocol`) that amortizes WordPress bootstrap across consecutive CLI invocations on the same site.
+- Enabled PHP OPcache CLI file-based bytecode caching (`opcache.enable_cli=1`, `opcache.file_cache_only=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`, opt-out via `WP_CLI_DISABLE_OPCACHE=1`).
+- Added a copy-on-write fork worker (`WP_CLI\Worker\Server` / `Protocol`, opt-out via `WP_CLI_DISABLE_WORKER=1`) to amortize WordPress bootstrap across consecutive CLI invocations on the same site.
 
 ---
 
-## 2. Frontend & Block Editor `init` Registration Executing in CLI
+## 2. Eager Frontend & Block Editor `init` Registration Executing in CLI
 
 ### Measurement
-Profiling `do_action( 'init' )` during a CLI command showed **~10.4 ms uncached (~7–8 ms even with OPcache)** spent registering browser/editor assets that CLI commands almost never touch:
+Profiling `do_action( 'init' )` during a CLI command showed **~10.4 ms uncached (~7–8 ms even with OPcache)** spent registering browser/editor registries that most CLI commands never query:
 
-| Hook callback on `init` | Measured cost | Purpose |
-|---|---:|---|
-| `register_core_block_style_handles()` | ~3.1 ms | Registers CSS handles for all core Gutenberg blocks |
-| `register_block_core_legacy_widget()` / core block registration | ~1.8 ms | Registers block editor metadata & scripts |
-| `_register_theme_block_patterns()` | ~0.7 ms | Scans active theme `patterns/` directory |
-| `_wp_register_default_icons()` | ~0.6 ms | Registers default UI SVG icon collection |
-| `wp_widgets_init()` / `WP_Block_Supports::init()` / default scripts & styles | ~1.5–4.0 ms | Frontend & Customizer widget/script registries |
+| Hook callback on `init` | Where registered in Core | Measured cost | Purpose |
+|---|---|---:|---|
+| `register_core_block_style_handles()` | `wp-includes/blocks/index.php` | ~3.1 ms | Registers CSS handles for all core Gutenberg blocks |
+| Core block registrations (e.g. legacy widget) | `wp-includes/blocks/*.php` | ~1.8 ms | Registers block editor metadata & scripts |
+| `_register_theme_block_patterns()` | `wp-includes/block-patterns.php` | ~0.7 ms | Scans active theme `patterns/` directory |
+| `_wp_register_default_icons()` | `wp-includes/default-filters.php` | ~0.6 ms | Registers default UI SVG icon collection |
+| `wp_widgets_init()` / `WP_Block_Supports::init()` / scripts & styles | `wp-includes/default-filters.php` | ~1.5–4.0 ms | Frontend & Customizer widget/script registries |
 
 ### Suggested Core Patch
-Make block-style, pattern, icon, and script/style registration lazy (initialize on first query to `WP_Block_Type_Registry::get_all_registered()`, `WP_Block_Patterns_Registry`, `WP_Scripts`, etc.) OR add a core filter allowing CLI runtimes to defer non-essential UI registries:
-
-```php
-// wp-includes/default-filters.php (conceptual patch)
-if ( ! defined( 'WP_CLI' ) || ! WP_CLI || apply_filters( 'wp_register_core_block_assets_in_cli', false ) ) {
-	add_action( 'init', 'register_core_block_style_handles', 9 );
-	add_action( 'init', '_register_theme_block_patterns' );
-	add_action( 'init', '_wp_register_default_icons' );
-}
-```
-*(Commands that inspect blocks, icons, or block patterns — e.g. `wp post block`, `wp icon` — could opt in explicitly or trigger lazy initialization on demand.)*
+Prefer **lazy initialization on first registry access** rather than a blanket `WP_CLI` skip — a blanket CLI gate could change rendered output for `wp cron event run`, `wp eval`, or email/block-rendering CLI commands:
+- Defer `register_core_block_style_handles()`, `_register_theme_block_patterns()`, and `_wp_register_default_icons()` until the first call to `WP_Block_Styles_Registry`, `WP_Block_Patterns_Registry`, `WP_Icons_Registry`, or `wp_styles()` / `wp_enqueue_style()`.
 
 ### Work-Around for Site Administrators
-For high-frequency automation on sites whose CLI scripts do not inspect block patterns or icons, an `mu-plugin` guarded by `if ( defined( 'WP_CLI' ) && WP_CLI )` can unhook `_register_theme_block_patterns` and `register_core_block_style_handles` on `muplugins_loaded` (note: WP-CLI already unhooks `_register_theme_block_patterns` when `--skip-themes` is passed).
+For high-frequency CLI scripts that do not render blocks or query patterns/icons, passing `--skip-themes` already unhooks `_register_theme_block_patterns` in WP-CLI (`Runner.php`), and custom automation can unhook unused frontend registries explicitly when appropriate.
 
 ---
 
-## 3. `_wp_cron()` Firing Synchronous Loopback HTTP Requests on CLI `shutdown`
+## 3. `wp_cron()` / `_wp_cron()` Loopback Request Attempt on CLI `shutdown`
 
-### Measurement
-- In WordPress 6.9+ / 7.x, `wp_cron()` registers `_wp_cron()` on `shutdown`, which invokes `spawn_cron()` -> `wp_remote_post( site_url( 'wp-cron.php' ) )` whenever any scheduled event is due.
-- Under CLI invocations where a local web server is not listening or slow, this adds **500–1,000 ms** of blocking network timeout per CLI command (even for read-only commands like `wp option get`!).
+### Measurement & Behavior
+- In WordPress Core (`wp-includes/cron.php`), `wp_cron()` hooks `_wp_cron()` onto `shutdown`, which invokes `spawn_cron()` whenever scheduled events are due and the cron lock is clear.
+- Although `spawn_cron()` requests a non-blocking loopback (`blocking => false`, `timeout => 0.01`) and guards with a cron lock, Core itself documents that DNS resolution, TLS handshakes, or unreachable/slow local web servers can still stall shutdown well past 10 ms — and CLI processes should not be triggering web loopback pseudo-cron at all.
 
 ### Suggested Core Patch
-Skip automatic web pseudo-cron in CLI SAPI inside `wp-includes/cron.php`:
+Guard `wp_cron(): void` in `wp-includes/cron.php` against CLI execution (note the `void` return contract):
 
 ```php
 // wp-includes/cron.php
 function wp_cron() {
-	// Never spawn web loopback pseudo-cron during CLI execution.
 	if ( 'cli' === PHP_SAPI || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
-		return false;
+		return;
 	}
 	...
 }
 ```
-*(Explicit `wp cron event run` calls `spawn_cron()` / runs hooks directly, and `wp cron test` inspects `DISABLE_WP_CRON` directly, so neither is affected.)*
+*(Explicit `wp cron event run` executes scheduled hooks directly and `wp cron test` inspects `DISABLE_WP_CRON` directly, so neither is affected.)*
 
 ### Current WP-CLI Work-Around
-- `wp-cli/php/WP_CLI/Runner.php` unconditionally calls `remove_action( 'init', 'wp_cron' );` on `muplugins_loaded` for all CLI invocations (previously this was only done when `ALTERNATE_WP_CRON` was defined).
+- `wp-cli/php/WP_CLI/Runner.php` unconditionally calls `remove_action( 'init', 'wp_cron' );` on `muplugins_loaded` for all CLI invocations (previously only when `ALTERNATE_WP_CRON` was set).
 
 ---
 
-## 4. Automatic Update Checks Firing During CLI Admin Context (`admin_init` / `load-*.php`)
+## 4. Automatic Admin Page-Load Update Checks Firing in CLI Admin Context
 
 ### Measurement
 - WP-CLI's `Context\Auto` boots `wp plugin` and `wp theme` commands in `Context::ADMIN` (`$pagenow = 'plugins.php'` / `'themes.php'`).
-- WordPress Core's `wp-includes/update.php` hooks `_maybe_update_core`, `_maybe_update_plugins`, `_maybe_update_themes` onto `admin_init` and `wp_update_plugins`/`wp_update_themes` onto `load-plugins.php`/`load-themes.php`.
-- Whenever the update transient is absent or expired, this fires **3–4 synchronous HTTPS requests to `api.wordpress.org` (~400–1,000+ ms)** even during read-only listings (`wp plugin list --field=name`) or when `--skip-update-check` is passed!
+- WordPress Core's `wp-includes/update.php` hooks `_maybe_update_core`, `_maybe_update_plugins`, and `_maybe_update_themes` onto `admin_init`, plus `wp_update_plugins`/`wp_update_themes` onto `load-plugins.php`/`load-themes.php`.
+- When the update transient is absent or expired, this triggers **synchronous HTTPS requests to `api.wordpress.org` (~360–1,000+ ms)** even during read-only listings (`wp plugin list --field=name`) or when `--skip-update-check` is passed.
 
 ### Suggested Core Patch
-Guard automatic page-load update hooks in `wp-includes/update.php` when running under `WP_CLI` (since CLI commands like `wp plugin list --fields=name,update`, `wp plugin check-update`, and `wp plugin update` call `wp_update_plugins()`/`wp_update_themes()` explicitly when needed):
+Guard **only the automatic admin page-load hooks** in `wp-includes/update.php` when `WP_CLI` is active — do **not** return early from the whole file, because `wp-includes/update.php` also registers the scheduled cron callbacks (`wp_version_check`, `wp_update_plugins`, `wp_update_themes`, `wp_maybe_auto_update`, `wp_schedule_update_checks`) that sites running system cron via `wp cron event run --due-now` rely on:
 
 ```php
-// wp-includes/update.php
-if ( ( ! is_main_site() && ! is_network_admin() ) || wp_doing_ajax() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
-	return;
+// wp-includes/update.php — guard ONLY the admin page-load hooks, NOT cron hooks:
+if ( ( is_main_site() || is_network_admin() ) && ! wp_doing_ajax() && ( ! defined( 'WP_CLI' ) || ! WP_CLI ) ) {
+	add_action( 'admin_init', '_maybe_update_core' );
+	add_action( 'admin_init', '_maybe_update_plugins' );
+	add_action( 'admin_init', '_maybe_update_themes' );
+	add_action( 'load-plugins.php', 'wp_update_plugins' );
+	add_action( 'load-themes.php', 'wp_update_themes' );
+	add_action( 'load-update.php', 'wp_update_plugins' );
+	add_action( 'load-update.php', 'wp_update_themes' );
+	add_action( 'load-update-core.php', 'wp_update_plugins' );
+	add_action( 'load-update-core.php', 'wp_update_themes' );
 }
 ```
 
 ### Current WP-CLI Work-Around
-- `wp-cli/php/WP_CLI/Context/Admin.php` unhooks `_maybe_update_*` and `load-{plugins,themes,update,update-core}.php` callbacks on `admin_init` at `PHP_INT_MIN`.
+- `wp-cli/php/WP_CLI/Context/Admin.php` unhooks only those admin page-load callbacks on `admin_init` at `PHP_INT_MIN` (leaving all cron update hooks intact).
 - `extension-command/src/WP_CLI/CommandWithUpgrade.php` checks `needs_update_check()` so `_list()` skips `delete_site_transient` + `wp_update_plugins()`/`wp_update_themes()` when requested fields and filters do not depend on update metadata.
 
 ---
@@ -106,34 +104,31 @@ if ( ( ! is_main_site() && ! is_network_admin() ) || wp_doing_ajax() || ( define
 ### Measurement
 Under standard production MySQL 8.4 durability settings (`innodb_flush_log_at_trx_commit=1`, `sync_binlog=1`), every autocommit `INSERT`/`UPDATE`/`DELETE` incurs a **~2.5–3.8 ms disk fsync**. Core CRUD functions issue multiple independent write statements per single entity operation:
 
-| Core API call | Total queries | Separate fsynced writes | Measured time (autocommit) | Measured time (1 transaction) |
-|---|---:|---:|---:|---:|
-| `wp_update_post()` (draft -> publish) | 38 | 6 (`wp_posts`, `wp_term_taxonomy`, 2× `wp_postmeta`, revision `INSERT`, revision `guid` `UPDATE`) | ~32.1 ms | ~10–13 ms |
-| `wp_delete_post( $id, true )` | 22 | 3+ (`wp_term_relationships`, `wp_postmeta`, `wp_posts`) | ~13.3 ms | ~3–5 ms |
-| `wp_set_object_terms()` | 7 | 2 (`wp_term_relationships`, `wp_term_taxonomy` count) | ~6.1 ms | ~2.5 ms |
-| `wp_delete_comment( $id, true )` (×20) | ~120 | 40+ | ~120 ms | ~10 ms |
-| `wp_delete_term()` (×5) | ~35 | 15+ | ~50 ms | ~8 ms |
+| Core API call | Total queries | Separate fsynced writes | Measured time (autocommit) |
+|---|---:|---:|---:|
+| `wp_update_post()` (draft -> publish) | 38 | 6 (`wp_posts`, `wp_term_taxonomy`, 2× `wp_postmeta`, revision `INSERT`, revision `guid` `UPDATE`) | ~32.1 ms |
+| `wp_delete_post( $id, true )` | 22 | 3+ (`wp_term_relationships`, `wp_postmeta`, `wp_posts`) | ~13.3 ms |
+| `wp_set_object_terms()` | 7 | 2 (`wp_term_relationships`, `wp_term_taxonomy` count) | ~6.1 ms |
+| `wp_delete_comment( $id, true )` (×20) | ~120 | 40+ | ~120 ms |
 
-### Suggested Core Patch
-- Add savepoint-aware transaction helpers to `wpdb` (`$wpdb->begin_transaction()`, `$wpdb->commit()`, `$wpdb->rollback()`) so compound Core mutations (`wp_insert_post`, `wp_delete_post`, `wp_set_object_terms`, `wp_delete_term`, `wp_delete_comment`) can execute atomically with a single InnoDB log flush (also improving crash consistency between `wp_posts`, `wp_postmeta`, and `wp_term_relationships`!).
-- Provide bulk variants (or `wp_defer_term_counting()` / `wp_defer_comment_counting()`-style batching) for deleting/updating post revisions, spam comments, and taxonomy assignments.
+### Suggested Core Patch & Safety Considerations
+Wrapping multi-entity WordPress CRUD loops in ad-hoc outer transactions from WP-CLI is **unsafe** because plugin hooks (`before_delete_post`, `save_post`, etc.) can trigger non-DB side effects (unlinking attachments, external HTTP calls, persistent object-cache repopulation, or `wp_die()`/`exit()`) before commit, and `START TRANSACTION` in MySQL implicitly commits any pre-existing outer transaction.
+
+Solving this cleanly belongs in **WordPress Core**:
+- Add savepoint-aware transaction support on `wpdb` (`begin_transaction()` / `commit()` / `rollback()` checking `@@in_transaction`) coupled with **post-commit cache invalidation & hook deferral** (`wp_after_commit` / transactional cache buffering) so single-entity compound writes (`wp_insert_post`, `wp_delete_post`, `wp_set_object_terms`, `wp_delete_comment`) flush the InnoDB log once without risking DB/cache divergence.
+- Provide bulk Core APIs for deleting revisions, spam comments, and unused terms (expanding on `wp_defer_term_counting()` and `wp_defer_comment_counting()`).
 
 ### Current WP-CLI Work-Around
-- Wrapped batch and multi-query mutations in chunked `START TRANSACTION` / `COMMIT` blocks (when `$wpdb->dbh instanceof \mysqli`) across:
-  - `entity-command/src/WP_CLI/CommandWithDBObject.php` (`_update`, `_delete`, plus `wp_defer_comment_counting`)
-  - `entity-command/src/WP_CLI/CommandWithTerms.php` (`add`, `set`, `remove`)
-  - `entity-command/src/Term_Command.php` (`delete`)
-  - `search-replace-command/src/Search_Replace_Command.php` (chunked updates + inline column fetching eliminating N+1 `SELECT`s)
+- `entity-command/src/WP_CLI/CommandWithDBObject.php` enables `wp_defer_comment_counting( true )` during multi-item batches (without wrapping hook-firing WordPress CRUD calls in unsafe cross-item SQL transactions).
+- `search-replace-command/src/Search_Replace_Command.php` wraps its **raw SQL** (hook-free, cache-free) chunked `$wpdb->update()` loop in a MySQL transaction only when `SELECT @@in_transaction = 0`, checking `COMMIT` success before counting updates and rolling back on error.
 
 ---
 
-## 6. Ephemeral Admin Auth Without `wp_usermeta` Session Token Writes
+## 6. Admin Session Token DB Writes in CLI Admin Context (Already Solvable Without a Core Patch)
 
 ### Measurement
-- `WP_CLI\Context\Admin::log_in_as_admin_user()` calls `WP_Session_Tokens::get_instance( $id )->create()` on `plugins_loaded` and `$manager->destroy( $token )` on `shutdown` — causing **2 unbatched `wp_usermeta` writes (~6–8 ms)** on every cold admin-context CLI command.
+- `WP_CLI\Context\Admin::log_in_as_admin_user()` previously called `WP_Session_Tokens::get_instance( $id )->create()` on `plugins_loaded` and `$manager->destroy( $token )` on `shutdown` against the default `WP_User_Meta_Session_Tokens` store — causing **2 unbatched `wp_usermeta` writes (~6–8 ms)** on every cold admin-context CLI boot.
 
-### Suggested Core Patch
-Allow a memory-only session token manager filter for CLI processes (e.g. `WP_Session_Tokens` checking a core-bundled in-memory `WP_CLI_Session_Tokens` or short-circuit filter on `session_token_manager` when `WP_CLI` is active) so `wp_validate_auth_cookie()` succeeds for the lifetime of the CLI process with zero database writes to `wp_usermeta`.
-
-### Current WP-CLI Work-Around
-- The resident `admin` context fork worker authenticates once at boot instead of repeating `create()` + `destroy()` on every subsequent `wp plugin` / `wp theme` command.
+### Resolution (No Core Patch Required)
+- WordPress Core already provides the `session_token_manager` filter in `wp-includes/class-wp-session-tokens.php`.
+- `wp-cli/php/WP_CLI/Context/Admin.php` now registers `WP_CLI\Context\EphemeralSessionTokens` via `session_token_manager` when the default `WP_User_Meta_Session_Tokens` manager is active, storing WP-CLI's synthetic admin token purely in memory (zero DB writes, zero leftover session rows, and valid `wp_validate_auth_cookie()` in both cold runs and forked worker children).

@@ -438,8 +438,12 @@ update_option(
 	'yes'
 );
 
-// 25 expired transients and 15 active transients.
-$now = time();
+// Ownership marker verified by common.sh before any destructive DB reset.
+add_option( '_wp_cli_bench_fixture', '1', '', 'no' );
+
+// 25 expired transients and 15 active transients (+10 years so snapshot does not expire).
+$now         = time();
+$ten_years   = 315360000;
 for ( $i = 1; $i <= 25; $i++ ) {
 	$key = sprintf( 'bench_exp_%02d', $i );
 	add_option( "_transient_timeout_{$key}", $now - 86400 - $i, '', 'no' );
@@ -447,12 +451,12 @@ for ( $i = 1; $i <= 25; $i++ ) {
 }
 for ( $i = 1; $i <= 15; $i++ ) {
 	$key = sprintf( 'bench_live_%02d', $i );
-	add_option( "_transient_timeout_{$key}", $now + 86400 + $i, '', 'no' );
+	add_option( "_transient_timeout_{$key}", $now + $ten_years + $i, '', 'no' );
 	add_option( "_transient_{$key}", [ 'cached' => true, 'idx' => $i ], '', 'no' );
 }
 
-// 11. Schedule deterministic custom cron events (3 legacy_* hooks + 2 active custom hooks).
-$future = $now + 7200;
+// 11. Schedule deterministic custom cron events (+10 years so snapshot stays future-dated).
+$future = $now + $ten_years;
 $legacy_hooks = [ 'legacy_crm_sync', 'legacy_feed_rebuild', 'legacy_analytics_rollup' ];
 foreach ( $legacy_hooks as $idx => $hook ) {
 	wp_schedule_event( $future + ( $idx * 60 ), 'hourly', $hook, [ 'batch' => 1 ] );
