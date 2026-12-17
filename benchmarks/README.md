@@ -42,7 +42,7 @@ Each scenario resets the MySQL database and mutable WordPress site files (`wp-co
 - **Database safety guard**: `assert_safe_bench_db()` (called before destructive resets in `setup.sh` and `reset_fixture_state()`) requires `BENCH_DB_NAME` to match `^wt_cli_bench[A-Za-z0-9_]*$` and verifies the `_wp_cli_bench_fixture=1` ownership marker (written at the start of `build-fixture.php`) before dropping any non-empty database. `reset_fixture_state()` additionally verifies `golden/site/wp-config.php` exists and targets `BENCH_DB_NAME`.
 - **Strict per-iteration isolation**:
   - Dedicated `wp-cli.yml` inside the fixture site plus `WP_CLI_CONFIG_PATH=/dev/null` (prevents `~/.wp-cli/config.yml` or parent `wp-cli-dev/wp-cli.yml` leakage).
-  - Dedicated `WP_CLI_WORKER_DIR`, `WP_CLI_CACHE_DIR`, `WP_CLI_PACKAGES_DIR`, `XDG_RUNTIME_DIR`, and `TMPDIR`, with non-interactive `</dev/null` STDIN and `WP_CLI_ENABLE_WORKER`/`WP_CLI_DISABLE_WORKER`/`WP_CLI_DISABLE_OPCACHE` recorded in output JSON.
+  - Dedicated `WP_CLI_WORKER_DIR`, `WP_CLI_CACHE_DIR`, `WP_CLI_PACKAGES_DIR`, `XDG_RUNTIME_DIR`, and `TMPDIR`, with non-interactive `</dev/null` STDIN and `WP_CLI_OPCACHE`/`WP_CLI_ENABLE_WORKER`/`WP_CLI_DISABLE_WORKER` recorded in output JSON.
   - All worker processes are terminated before and after every iteration (`cleanup_isolated_workers`).
   - Note on network calls: Baseline runs include live HTTPS calls to `api.wordpress.org` in scenarios 07 & 10 (plus non-blocking `wp_cron` loopback POST attempts to `http://example.com/wp-cron.php` on baseline runs prior to the `wp_cron` unhook). Both overall and ex-07/10 totals are reported below.
   - Note on cache persistence: By default, `WP_CLI_CACHE_DIR` (including OPcache file cache) persists across iterations to model steady-state server usage; pass `--cold-cache` to wipe `WP_CLI_CACHE_DIR` before every iteration.
@@ -60,21 +60,21 @@ BENCH_DB_USER=root ./benchmarks/run.sh --phar --runs=3 --label=baseline-phar
 # 1. After switching sub-repos to optimization branches, sync bundle & rebuild Phar:
 ./benchmarks/setup.sh --sync --build-phar
 
-# 2. Run Phase 1 stateless optimizations (default, no fork worker, 5 runs):
-./benchmarks/run.sh --runs=5 --label=final-phase1-bundle \
+# 2. Run Phase 1 stateless optimizations with OPcache (#6439 + #6525, no worker, 5 runs):
+WP_CLI_OPCACHE=1 ./benchmarks/run.sh --runs=5 --label=final-phase1-bundle \
   --compare=benchmarks/.runtime/results/baseline-bundle.json
 
 # 3. Run Phase 1 + Phase 2 opt-in fork worker (Composer bundle, 5 runs):
-WP_CLI_ENABLE_WORKER=1 ./benchmarks/run.sh --runs=5 --label=final-worker-bundle \
+WP_CLI_OPCACHE=1 WP_CLI_ENABLE_WORKER=1 ./benchmarks/run.sh --runs=5 --label=final-worker-bundle \
   --compare=benchmarks/.runtime/results/baseline-bundle.json
 
-# 4. Run against the standalone Phar (opt-in worker, 5 runs):
-WP_CLI_ENABLE_WORKER=1 ./benchmarks/run.sh --phar --runs=5 --label=final-worker-phar \
+# 4. Run against the standalone Phar (opt-in OPcache + worker, 5 runs):
+WP_CLI_OPCACHE=1 WP_CLI_ENABLE_WORKER=1 ./benchmarks/run.sh --phar --runs=5 --label=final-worker-phar \
   --compare=benchmarks/.runtime/results/baseline-phar.json
 
 # 5. Code/query/network fixes only (no worker, no OPcache) or cold cache:
-WP_CLI_DISABLE_OPCACHE=1 ./benchmarks/run.sh --runs=3 --label=final-code-only
-./benchmarks/run.sh --runs=3 --cold-cache --label=cold-cache
+./benchmarks/run.sh --runs=3 --label=final-code-only
+WP_CLI_OPCACHE=1 ./benchmarks/run.sh --runs=3 --cold-cache --label=cold-cache
 ```
 
 ---
@@ -83,20 +83,22 @@ WP_CLI_DISABLE_OPCACHE=1 ./benchmarks/run.sh --runs=3 --label=final-code-only
 
 All improvements were made **strictly inside WP-CLI packages** (no edits to WordPress Core, POSIX tools, MySQL config, or host `php.ini`), split into independently reviewable package PRs tracked in `wp-cli/wp-cli#6522`:
 
-1. **Phase 1 — Stateless Core Bootstrap, Admin Context, & OPcache (`wp-cli/wp-cli#6525`)**:
-   - Rewrote `wp-cli/bin/wp` with `#!/bin/sh` + POSIX parameter expansion and owner-only `0700` non-symlink OPcache CLI file cache (`opcache.file_cache_only=1`, opt-out via `WP_CLI_DISABLE_OPCACHE=1`).
+1. **Foundation — Cross-Platform OPcache File Cache (`wp-cli/wp-cli#6439`, existing PR)**:
+   - Adds opt-in `WP_CLI_OPCACHE=1` (environment or `wp-cli.yml` `env:`), `WP_CLI\OpcacheRestarter`, `WP_CLI\Bootstrap\RestartWithOpcache`, and `FileCache` `opcache/` exclusion across Composer & Phar installs on Linux, macOS, and Windows (PHP 7.4+).
+2. **Phase 1 — Stateless Core Bootstrap, Admin Context, & Warm `bin/wp` Fast Path (`wp-cli/wp-cli#6525`, builds on `#6439`)**:
+   - Rewrote `wp-cli/bin/wp` with `#!/bin/sh` + POSIX parameter expansion and a zero-restart warm fast path for `#6439`'s `WP_CLI_OPCACHE`: once `#6439`'s `RestartWithOpcache` has validated the environment and populated the private `0700` non-symlink `<cache>/opcache` directory, `bin/wp` passes `-d opcache.*` (`file_cache_only=1`, `revalidate_freq=0`) directly to `exec php` on subsequent warm runs (~20–28 ms saved per call, zero temp ini).
    - `Context\Admin` unhooks Core's automatic `admin_init` / `load-{plugins,themes,update,update-core}.php` page-load update checks (leaving cron update hooks intact) and registers `EphemeralSessionTokens` via Core's `session_token_manager` filter (eliminating 2 `wp_usermeta` session writes per admin boot while stripping ephemeral verifiers in `update_sessions()`).
    - `Runner::setup_bootstrap_hooks()` unhooks `init`/`wp_cron` on `muplugins_loaded`.
    - Cached Composer `autoload_files` bundled-flag checks in `IncludeFallbackAutoloader` and guarded `RegisterDeferredCommands` debug serialization.
-2. **Command Package Query, Network, & Exit Optimizations (`extension-command#582`, `entity-command#711`, `search-replace-command#271`, `cache-command#141`)**:
+3. **Command Package Query, Network, & Exit Optimizations (`extension-command#582`, `entity-command#711`, `search-replace-command#271`, `cache-command#141`)**:
    - `CommandWithUpgrade::needs_update_check()` skips forced transient deletion and remote `wp_update_plugins()`/`wp_update_themes()` calls in `_list()` when requested fields/filters do not depend on update metadata; `Plugin_Command::get_all_items()` hoists `get_update_info()` and reuses parsed plugin headers.
    - `Post_Command` adds `no_found_rows => true` on ID/count queries and disables meta/term cache priming in `query_posts_in_chunks()` when only native `wp_posts` columns are requested; `CommandWithDBObject` defers comment counting with a shutdown flush guard (no unsafe cross-item CRUD SQL transactions) and uses `WP_CLI::halt()`.
    - `Search_Replace_Command::php_handle_col()` fetches column values inline (`<= 16 KiB` cap so 500-row chunks stay well within `memory_limit=128M`), batches raw-SQL updates in bounded MySQL transactions (`<= 256 KiB`/row, `<= 2 MiB`/batch, `@@autocommit = 1`) with `$wpdb->dbh->thread_id` tracking and autocommit replay on error/deadlock/reconnect/`COMMIT` failure, and scopes `SHOW GRANTS` trigger visibility checks to `DB_NAME`.
    - `Cache_Command`, `Transient_Command`, `Option_Command`, `Site_Option_Command`, and `CommandWithMeta` replace raw `exit`/`die` with `WP_CLI::halt()`.
-3. **Phar Stub OPcache Re-exec & Opt-in Worker Dispatch (`wp-cli/wp-cli-bundle#1248`)**:
-   - Adds Linux flag-preserving OPcache CLI file-cache re-exec in `utils/make-phar.php` (owner-only `0700` non-symlink dir, skips `--skip-wordpress`/non-WP commands/`-n`/`-c`/`-d opcache.*`, unsets `WP_CLI_PHAR_OPCACHE_EXEC` for child commands, leaves archive entries uncompressed and existing `Phar::SHA512` unchanged) and embeds PHP 5.6-parseable opt-in `Worker\Protocol` dispatch gated behind `PHP_VERSION_ID >= 70224 && WP_CLI_ENABLE_WORKER`.
-4. **Phase 2 — Opt-in Hardened Copy-on-Write Fork Worker (`wp-cli/wp-cli#6524`, stacked on `#6525`)**:
-   - Opt-in via `WP_CLI_ENABLE_WORKER=1` (overridable via `WP_CLI_DISABLE_WORKER=1`).
+4. **Phar Stub Opt-in Worker Dispatch (`wp-cli/wp-cli-bundle#1248`, relies on `#6439` for Phar OPcache)**:
+   - Relies on `#6439`'s cross-platform `OpcacheRestarter` for Phar OPcache (no duplicate Linux-only `pcntl_exec` re-exec in the stub); embeds PHP 5.6-parseable opt-in `Worker\Protocol` dispatch in `utils/make-phar.php` when bundled, gated behind `PHP_VERSION_ID >= 70224 && WP_CLI_ENABLE_WORKER`, so warm worker hits bypass `Phar::mapPhar()` SHA-512 verification while archive entries remain uncompressed.
+5. **Phase 2 — Opt-in Hardened Copy-on-Write Fork Worker (`wp-cli/wp-cli#6524`, stacked on `#6525`)**:
+   - Opt-in via `WP_CLI_ENABLE_WORKER=1` (overridable via `WP_CLI_DISABLE_WORKER=1`), strips `#6439`'s `WP_CLI_OPCACHE_RESTARTED` from worker environment fingerprints.
    - Concurrent non-blocking event loop (`MAX_CONCURRENT_JOBS = 16`) with backpressure-aware client writes (no short write timeout), direct-child `WNOHANG` completion (background grandchildren cannot hang clients/workers), owner-only `0700` non-symlink sockets & `.lock` cleanup, `/proc/self` UID resolution, `FRAME_ACCEPTED` handshake + 24 h timeout, skip on external `object-cache.php`/`db.php` drop-ins or advisory `flock` fds or TTY/piped STDIN, `--debug`/`--user`/`--blog`/`WP_CONFIG_PATH`/env keying, `wp-cli.yml` default preservation, and `WP_CONTENT_DIR` + `mtime:ctime:size:ino` invalidation.
 
 ---
@@ -110,45 +112,45 @@ Measured on Linux (PHP 8.5.4, MySQL 8.4.13 with default `innodb_flush_log_at_trx
 | Configuration | Runs | Total Mean (ms) | Total Med (ms) | Mean Reduction | Med Reduction | Speedup (Mean) |
 |---|---:|---:|---:|---:|---:|---:|
 | Clean baseline (`main`) | 3 | 25,804.7 | 25,585.1 | — | — | 1.00x |
-| Code/query/network fixes only (`WP_CLI_DISABLE_OPCACHE=1`, no worker) | 3 | 21,219.7 | 20,656.5 | **17.77%** | **19.26%** | 1.22x |
-| **Phase 1 default** (stateless fixes + OPcache CLI cache, no worker) | 5 | 8,247.8 | 8,241.1 | **68.04%** | **67.79%** | **3.13x** |
-| **Phase 1 + Phase 2 opt-in worker** (`WP_CLI_ENABLE_WORKER=1`) | 5 | **4,841.7** | **4,833.7** | **81.24%** | **81.11%** | **5.33x** |
-| Phase 1 + Phase 2 excluding live-HTTP scenarios 07 & 10 | 5 | 3,914.2 (vs 18,270.8) | — | **78.58%** | — | **4.67x** |
+| Code/query/network fixes only (no OPcache, no worker) | 3 | 21,219.7 | 20,656.5 | **17.77%** | **19.26%** | 1.22x |
+| **Phase 1 (`#6439` + `#6525` + commands)** (`WP_CLI_OPCACHE=1`, no worker) | 3 | 8,336.5 | 8,346.9 | **67.69%** | **67.38%** | **3.10x** |
+| **Phase 1 + Phase 2 opt-in worker** (`WP_CLI_OPCACHE=1 WP_CLI_ENABLE_WORKER=1`) | 3 | **4,822.6** | **4,837.0** | **81.31%** | **81.09%** | **5.35x** |
+| Phase 1 + Phase 2 excluding live-HTTP scenarios 07 & 10 | 3 | 3,852.1 (vs 18,270.9) | — | **78.92%** | — | **4.74x** |
 
-### Per-Scenario Breakdown — Composer Bundle (`WP_CLI_ENABLE_WORKER=1`, 5 runs vs 3-run baseline)
-
-| Scenario | Baseline Mean (ms) | Optimized Mean (ms) | Optimized Med (ms) | Mean Reduction | Speedup |
-|---|---:|---:|---:|---:|---:|
-| `01-delete-oldest-drafts` | 581.0 | 227.2 | 217.7 | 60.88% | 2.56x |
-| `02-add-cap-role-users` | 2,265.7 | 398.5 | 399.2 | 82.41% | 5.69x |
-| `03-backfill-seo-meta` | 5,042.1 | 746.1 | 742.1 | 85.20% | 6.76x |
-| `04-staging-to-prod-search-replace` | 984.3 | 260.1 | 256.8 | 73.57% | 3.78x |
-| `05-hygiene-cleanup` | 1,411.1 | 591.5 | 596.1 | 58.08% | 2.39x |
-| `06-taxonomy-migration-prune-tags` | 4,865.2 | 890.6 | 895.1 | 81.69% | 5.46x |
-| `07-site-inventory-report` | 4,260.3 | 464.1 | 459.6 | 89.11% | 9.18x |
-| `08-cleanup-stale-cron` | 1,130.1 | 246.0 | 245.7 | 78.23% | 4.59x |
-| `09-publish-release-batch` | 1,991.4 | 554.0 | 552.9 | 72.18% | 3.59x |
-| `10-security-hardening-audit` | 3,273.5 | 463.5 | 468.4 | 85.84% | 7.06x |
-| **Total (10 scenarios)** | **25,804.7** | **4,841.7** | **4,833.7** | **81.24%** | **5.33x** |
-| **Average per scenario** | **2,580.5** | **484.2** | **483.4** | **81.24%** | **5.33x** |
-
-### Per-Scenario Breakdown — Standalone Phar (`WP_CLI_ENABLE_WORKER=1`, uncompressed, 5 runs vs 3-run baseline)
+### Per-Scenario Breakdown — Composer Bundle (`WP_CLI_OPCACHE=1 WP_CLI_ENABLE_WORKER=1`, 3 runs vs 3-run baseline)
 
 | Scenario | Baseline Mean (ms) | Optimized Mean (ms) | Optimized Med (ms) | Mean Reduction | Speedup |
 |---|---:|---:|---:|---:|---:|
-| `01-delete-oldest-drafts` | 538.6 | 279.7 | 277.9 | 48.08% | 1.93x |
-| `02-add-cap-role-users` | 2,237.3 | 532.1 | 519.7 | 76.22% | 4.20x |
-| `03-backfill-seo-meta` | 5,075.8 | 998.4 | 999.7 | 80.33% | 5.08x |
-| `04-staging-to-prod-search-replace` | 989.2 | 331.4 | 323.7 | 66.50% | 2.98x |
-| `05-hygiene-cleanup` | 1,314.7 | 640.3 | 623.2 | 51.30% | 2.05x |
-| `06-taxonomy-migration-prune-tags` | 4,871.1 | 1,041.0 | 1,035.4 | 78.63% | 4.68x |
-| `07-site-inventory-report` | 4,123.1 | 609.4 | 611.7 | 85.22% | 6.77x |
-| `08-cleanup-stale-cron` | 1,073.6 | 304.1 | 304.9 | 71.67% | 3.53x |
-| `09-publish-release-batch` | 1,968.7 | 605.9 | 609.0 | 69.22% | 3.25x |
-| `10-security-hardening-audit` | 3,196.8 | 583.2 | 580.2 | 81.76% | 5.48x |
-| **Total (10 scenarios)** | **25,388.9** | **5,925.5** | **5,885.4** | **76.66%** | **4.28x** |
-| **Average per scenario** | **2,538.9** | **592.6** | **588.5** | **76.66%** | **4.28x** |
+| `01-delete-oldest-drafts` | 581.0 | 225.8 | 220.5 | 61.14% | 2.57x |
+| `02-add-cap-role-users` | 2,265.7 | 409.1 | 420.4 | 81.94% | 5.54x |
+| `03-backfill-seo-meta` | 5,042.1 | 713.9 | 729.8 | 85.84% | 7.06x |
+| `04-staging-to-prod-search-replace` | 984.3 | 261.7 | 255.4 | 73.41% | 3.76x |
+| `05-hygiene-cleanup` | 1,411.1 | 608.3 | 594.9 | 56.89% | 2.32x |
+| `06-taxonomy-migration-prune-tags` | 4,865.2 | 871.4 | 890.2 | 82.09% | 5.58x |
+| `07-site-inventory-report` | 4,260.3 | 471.9 | 479.8 | 88.92% | 9.03x |
+| `08-cleanup-stale-cron` | 1,130.1 | 233.6 | 237.2 | 79.32% | 4.84x |
+| `09-publish-release-batch` | 1,991.4 | 528.3 | 532.2 | 73.47% | 3.77x |
+| `10-security-hardening-audit` | 3,273.5 | 498.6 | 476.6 | 84.77% | 6.56x |
+| **Total (10 scenarios)** | **25,804.7** | **4,822.6** | **4,837.0** | **81.31%** | **5.35x** |
+| **Average per scenario** | **2,580.5** | **482.3** | **483.7** | **81.31%** | **5.35x** |
 
-*(Matched Phar median-to-median: `25,323.3 ms -> 5,885.4 ms` = **76.76% faster / 4.30x**.)*
+### Per-Scenario Breakdown — Standalone Phar (`#6439` + `#1248`, `WP_CLI_OPCACHE=1 WP_CLI_ENABLE_WORKER=1`, uncompressed, 3 runs vs 3-run baseline)
+
+| Scenario | Baseline Mean (ms) | Optimized Mean (ms) | Optimized Med (ms) | Mean Reduction | Speedup |
+|---|---:|---:|---:|---:|---:|
+| `01-delete-oldest-drafts` | 538.6 | 289.0 | 290.1 | 46.35% | 1.86x |
+| `02-add-cap-role-users` | 2,237.3 | 536.1 | 533.4 | 76.04% | 4.17x |
+| `03-backfill-seo-meta` | 5,075.8 | 1,010.2 | 1,008.0 | 80.10% | 5.02x |
+| `04-staging-to-prod-search-replace` | 989.2 | 392.7 | 394.9 | 60.30% | 2.52x |
+| `05-hygiene-cleanup` | 1,314.7 | 666.5 | 685.4 | 49.30% | 1.97x |
+| `06-taxonomy-migration-prune-tags` | 4,871.1 | 1,105.9 | 1,104.2 | 77.30% | 4.40x |
+| `07-site-inventory-report` | 4,123.1 | 679.0 | 677.1 | 83.53% | 6.07x |
+| `08-cleanup-stale-cron` | 1,073.6 | 332.9 | 335.4 | 68.99% | 3.22x |
+| `09-publish-release-batch` | 1,968.7 | 613.0 | 617.7 | 68.86% | 3.21x |
+| `10-security-hardening-audit` | 3,196.8 | 686.6 | 676.0 | 78.52% | 4.66x |
+| **Total (10 scenarios)** | **25,388.9** | **6,311.9** | **6,322.3** | **75.14%** | **4.02x** |
+| **Average per scenario** | **2,538.9** | **631.2** | **632.2** | **75.14%** | **4.02x** |
+
+*(Matched Phar median-to-median: `25,323.3 ms -> 6,322.3 ms` = **75.03% faster / 4.01x**.)*
 
 See [WORDPRESS-CORE-RECOMMENDATIONS.md](WORDPRESS-CORE-RECOMMENDATIONS.md) for profiled WordPress Core bottlenecks and suggested upstream patches/work-arounds.

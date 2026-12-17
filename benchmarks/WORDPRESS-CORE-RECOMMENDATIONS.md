@@ -16,7 +16,7 @@ During profiling of the 10 common WP-CLI site-administrator scenarios (PHP 8.5.4
 - Pair with lazy loading of `wp-admin/includes/*.php` in Core and WP-CLI (`Runner.php`) so admin UI helpers are only loaded when called.
 
 ### Current WP-CLI Work-Around
-- Enabled PHP OPcache CLI file-based bytecode caching (`opcache.enable_cli=1`, `opcache.file_cache_only=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`, owner-only `0700` dir, opt-out via `WP_CLI_DISABLE_OPCACHE=1`).
+- Built on `#6439`'s opt-in PHP OPcache CLI file-based bytecode caching (`WP_CLI_OPCACHE=1`, `opcache.file_cache_only=1`, `opcache.validate_timestamps=1`, owner-only `0700` dir) with a warm zero-restart fast path in `bin/wp` (`#6525`, `opcache.revalidate_freq=0`).
 - Added an opt-in copy-on-write fork worker (`WP_CLI\Worker\Server` / `Protocol`, enabled via `WP_CLI_ENABLE_WORKER=1`) to amortize WordPress bootstrap across consecutive CLI invocations on the same site.
 
 ---

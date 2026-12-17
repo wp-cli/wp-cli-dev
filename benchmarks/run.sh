@@ -208,9 +208,9 @@ $summary = [
 	"runs_per_scenario"   => $runs,
 	"cold_cache"          => $coldCache,
 	"env"                 => [
+		"WP_CLI_OPCACHE"        => getenv("WP_CLI_OPCACHE") ?: null,
 		"WP_CLI_ENABLE_WORKER"  => getenv("WP_CLI_ENABLE_WORKER") ?: null,
 		"WP_CLI_DISABLE_WORKER" => getenv("WP_CLI_DISABLE_WORKER") ?: null,
-		"WP_CLI_DISABLE_OPCACHE"=> getenv("WP_CLI_DISABLE_OPCACHE") ?: null,
 	],
 	"scenario_count"      => $count,
 	"total_mean_ms"       => round($totalMeanSum, 2),
