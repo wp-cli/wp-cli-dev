@@ -74,14 +74,23 @@ final class Bundle {
 			return null;
 		}
 
-		return array_reduce(
+		// Like find_previous_release(), compare the versions without their "v",
+		// and skip titles that are not versions, such as "Backlog".
+		$milestones = array_filter(
 			GitHub::get_project_milestones( $repo ),
+			static function ( $milestone ) {
+				return self::is_version( ltrim( $milestone->title, 'v' ) );
+			}
+		);
+
+		return array_reduce(
+			$milestones,
 			static function ( $lowest, $milestone ) {
 				if ( null === $lowest ) {
 					return $milestone;
 				}
 
-				return version_compare( $milestone->title, $lowest->title, '<' ) ? $milestone : $lowest;
+				return version_compare( ltrim( $milestone->title, 'v' ), ltrim( $lowest->title, 'v' ), '<' ) ? $milestone : $lowest;
 			}
 		);
 	}
