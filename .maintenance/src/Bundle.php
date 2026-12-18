@@ -51,8 +51,9 @@ final class Bundle {
 
 	/**
 	 * Gets the milestone of a release repository that belongs to a bundle
-	 * release: the one titled after the release, or the lowest open one when
-	 * no release is given.
+	 * release: the one titled after the release, or the lowest open version
+	 * milestone when no release is given. Titles that are not versions are
+	 * ignored, and a leading 'v' is disregarded when ordering them.
 	 *
 	 * @param string      $repo    Repository name.
 	 * @param string|null $release Bundle release version, e.g. '3.0.0'.
@@ -75,13 +76,20 @@ final class Bundle {
 		}
 
 		return array_reduce(
-			GitHub::get_project_milestones( $repo ),
+			array_filter(
+				GitHub::get_project_milestones( $repo ),
+				static function ( $milestone ) {
+					return self::is_version( ltrim( $milestone->title, 'v' ) );
+				}
+			),
 			static function ( $lowest, $milestone ) {
 				if ( null === $lowest ) {
 					return $milestone;
 				}
 
-				return version_compare( $milestone->title, $lowest->title, '<' ) ? $milestone : $lowest;
+				$title = ltrim( $milestone->title, 'v' );
+
+				return version_compare( $title, ltrim( $lowest->title, 'v' ), '<' ) ? $milestone : $lowest;
 			}
 		);
 	}
