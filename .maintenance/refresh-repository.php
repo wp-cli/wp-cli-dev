@@ -53,7 +53,7 @@ if ( $full_clone ) {
 	$fetch_refspecs = git_output( $git, 'config --get-all remote.origin.fetch' );
 	$refspecs       = null === $fetch_refspecs ? [] : array_filter( array_map( 'trim', explode( "\n", $fetch_refspecs ) ) );
 	if ( ! in_array( '+refs/heads/*:refs/remotes/origin/*', $refspecs, true ) ) {
-		passthru( "{$git} remote set-branches origin '*'", $exit_code );
+		passthru( "{$git} remote set-branches --add origin '*'", $exit_code );
 		if ( 0 !== $exit_code ) {
 			fail( $repository, 'restoring remote branch tracking failed.' );
 		}
