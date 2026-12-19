@@ -18,7 +18,7 @@ fi
 destination="$1"
 clone_url="${2:-}"
 
-if [[ ! -d "${destination}" ]]; then
+if [[ ! -d "${destination}" ]] || [[ -n "${clone_url}" && ! -L "${destination}" && -z "$(ls -A "${destination}")" ]]; then
 	if [[ -z "${clone_url}" ]]; then
 		echo "Folder '${destination}' is missing and no clone URL was provided." >&2
 		exit 1

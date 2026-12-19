@@ -15,4 +15,4 @@ CLONE_ARGS=()
 if [[ ( -n "${CI:-}" || -n "${GITHUB_ACTION:-}" ) && -z "${WP_CLI_DEV_FULL_CLONE:-}" ]]; then
 	CLONE_ARGS+=(--depth 1 --single-branch)
 fi
-git clone "${CLONE_ARGS[@]}" "${clone_url}" "${destination}"
+git clone ${CLONE_ARGS[@]+"${CLONE_ARGS[@]}"} "${clone_url}" "${destination}"

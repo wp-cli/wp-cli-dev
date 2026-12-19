@@ -177,7 +177,7 @@ if [[ ( -n "${CI:-}" || -n "${GITHUB_ACTION:-}" ) && -z "${WP_CLI_DEV_FULL_CLONE
 	while IFS= read -r path_dir; do
 		if [[ -n "${path_dir}" && ! -d "${path_dir}" ]]; then
 			is_req=0
-			for req in "${CI_REQUIRED_REPOS[@]}"; do
+			for req in ${CI_REQUIRED_REPOS[@]+"${CI_REQUIRED_REPOS[@]}"}; do
 				if [[ "${req}" == "${path_dir}" ]]; then
 					is_req=1
 					break
@@ -192,7 +192,7 @@ fi
 
 is_ci_required() {
 	local dest="$1"
-	for req in "${CI_REQUIRED_REPOS[@]}"; do
+	for req in ${CI_REQUIRED_REPOS[@]+"${CI_REQUIRED_REPOS[@]}"}; do
 		[[ "${req}" == "${dest}" ]] && return 0
 	done
 	return 1
