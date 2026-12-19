@@ -47,7 +47,25 @@ if ( null === $toplevel || realpath( $toplevel ) !== $path ) {
 	fail( $repository, 'it is not a Git clone.' );
 }
 
-passthru( "{$git} fetch --quiet origin", $exit_code );
+$full_clone = '' !== (string) getenv( 'WP_CLI_DEV_FULL_CLONE' );
+
+if ( $full_clone ) {
+	$fetch_refspecs = git_output( $git, 'config --get-all remote.origin.fetch' );
+	$refspecs       = null === $fetch_refspecs ? [] : array_filter( array_map( 'trim', explode( "\n", $fetch_refspecs ) ) );
+	if ( ! in_array( '+refs/heads/*:refs/remotes/origin/*', $refspecs, true ) ) {
+		passthru( "{$git} remote set-branches origin '*'", $exit_code );
+		if ( 0 !== $exit_code ) {
+			fail( $repository, 'restoring remote branch tracking failed.' );
+		}
+	}
+
+	$is_shallow = ( 'true' === git_output( $git, 'rev-parse --is-shallow-repository' ) );
+	$fetch_cmd  = $is_shallow ? "{$git} fetch --quiet --unshallow origin" : "{$git} fetch --quiet origin";
+} else {
+	$fetch_cmd = "{$git} fetch --quiet origin";
+}
+
+passthru( $fetch_cmd, $exit_code );
 if ( 0 !== $exit_code ) {
 	fail( $repository, 'fetching from origin failed.' );
 }

@@ -156,13 +156,11 @@ CI_MINIMAL_CLONE=0
 CI_REQUIRED_REPOS=()
 if [[ ( -n "${CI:-}" || -n "${GITHUB_ACTION:-}" ) && -z "${WP_CLI_DEV_FULL_CLONE:-}" && -f "composer.json" ]]; then
 	CI_MINIMAL_CLONE=1
-	while IFS= read -r repo_dir; do
-		[[ -n "${repo_dir}" ]] && CI_REQUIRED_REPOS+=("${repo_dir}")
-	done < <(
+	required_repos_output=$(
 		jq -r '
 			(.require // {} | keys) as $reqs |
 			(.repositories // [])[] |
-			select(.type == "path" and (.url | type == "string")) |
+			select(type == "object" and .type == "path" and (.url | type == "string")) |
 			.url as $url |
 			select(
 				($reqs | index("wp-cli/" + $url)) != null or
@@ -171,9 +169,19 @@ if [[ ( -n "${CI:-}" || -n "${GITHUB_ACTION:-}" ) && -z "${WP_CLI_DEV_FULL_CLONE
 			$url
 		' composer.json
 	)
+	while IFS= read -r repo_dir; do
+		[[ -n "${repo_dir}" ]] && CI_REQUIRED_REPOS+=("${repo_dir}")
+	done <<< "${required_repos_output}"
 
 	# Ensure non-required path repositories still exist as empty directories
 	# so Composer does not reject them during repository loading.
+	path_repos_output=$(
+		jq -r '
+			(.repositories // [])[] |
+			select(type == "object" and .type == "path" and (.url | type == "string")) |
+			.url
+		' composer.json
+	)
 	while IFS= read -r path_dir; do
 		if [[ -n "${path_dir}" && ! -d "${path_dir}" ]]; then
 			is_req=0
@@ -187,7 +195,7 @@ if [[ ( -n "${CI:-}" || -n "${GITHUB_ACTION:-}" ) && -z "${WP_CLI_DEV_FULL_CLONE
 				mkdir -p "${path_dir}"
 			fi
 		fi
-	done < <(jq -r '(.repositories // [])[] | select(.type == "path" and (.url | type == "string")) | .url' composer.json)
+	done <<< "${path_repos_output}"
 fi
 
 is_ci_required() {
