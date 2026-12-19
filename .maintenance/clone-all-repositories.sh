@@ -54,7 +54,13 @@ else
 fi
 
 MAX_CORES=8
-CORES="${CLONE_JOBS:-${WPCLI_DEV_JOBS:-${DETECTED_CORES}}}"
+if [[ ( -n "${CI:-}" || -n "${GITHUB_ACTION:-}" ) && -z "${CLONE_JOBS:-}" && -z "${WPCLI_DEV_JOBS:-}" ]]; then
+	# Shallow clones on CI are network-bound, so run up to MAX_CORES in parallel
+	# even on 2–4 core runners.
+	CORES=${MAX_CORES}
+else
+	CORES="${CLONE_JOBS:-${WPCLI_DEV_JOBS:-${DETECTED_CORES}}}"
+fi
 
 if ! [[ "${CORES}" =~ ^[1-9][0-9]*$ ]]; then
 	CORES=4
@@ -142,6 +148,56 @@ get_destination() {
 	fi
 }
 
+# On CI, only clone repositories that composer.json actually requires, and
+# create empty directories for any other declared path repositories (such as
+# the large wp-cli/builds repo) so Composer accepts them without downloading
+# hundreds of megabytes of unused history on every CI job.
+CI_MINIMAL_CLONE=0
+CI_REQUIRED_REPOS=()
+if [[ ( -n "${CI:-}" || -n "${GITHUB_ACTION:-}" ) && -z "${WP_CLI_DEV_FULL_CLONE:-}" && -f "composer.json" ]]; then
+	CI_MINIMAL_CLONE=1
+	while IFS= read -r repo_dir; do
+		[[ -n "${repo_dir}" ]] && CI_REQUIRED_REPOS+=("${repo_dir}")
+	done < <(
+		jq -r '
+			(.require // {} | keys) as $reqs |
+			(.repositories // [])[] |
+			select(.type == "path" and (.url | type == "string")) |
+			.url as $url |
+			select(
+				($reqs | index("wp-cli/" + $url)) != null or
+				($url == "spyc" and ($reqs | index("wp-cli/mustangostang-spyc")) != null)
+			) |
+			$url
+		' composer.json
+	)
+
+	# Ensure non-required path repositories still exist as empty directories
+	# so Composer does not reject them during repository loading.
+	while IFS= read -r path_dir; do
+		if [[ -n "${path_dir}" && ! -d "${path_dir}" ]]; then
+			is_req=0
+			for req in ${CI_REQUIRED_REPOS[@]+"${CI_REQUIRED_REPOS[@]}"}; do
+				if [[ "${req}" == "${path_dir}" ]]; then
+					is_req=1
+					break
+				fi
+			done
+			if [[ "${is_req}" -eq 0 ]]; then
+				mkdir -p "${path_dir}"
+			fi
+		fi
+	done < <(jq -r '(.repositories // [])[] | select(.type == "path" and (.url | type == "string")) | .url' composer.json)
+fi
+
+is_ci_required() {
+	local dest="$1"
+	for req in ${CI_REQUIRED_REPOS[@]+"${CI_REQUIRED_REPOS[@]}"}; do
+		[[ "${req}" == "${dest}" ]] && return 0
+	done
+	return 1
+}
+
 # One task per repository: sync-repository.sh clones missing folders and
 # refreshes existing ones. Running a single parallel pass over all
 # repositories keeps all ${CORES} slots busy for the whole run, instead of
@@ -158,6 +214,10 @@ while IFS=$'\t' read -r name clone_url ssh_url; do
 	fi
 
 	destination=$(get_destination "${name}")
+
+	if [[ "${CI_MINIMAL_CLONE}" -eq 1 ]] && ! is_ci_required "${destination}"; then
+		continue
+	fi
 
 	if [[ "${PROTOCOL}" == "ssh" ]]; then
 		TASK_LIST+=("${destination}"$'\t'"${ssh_url}")
