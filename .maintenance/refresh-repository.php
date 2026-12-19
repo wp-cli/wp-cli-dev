@@ -60,7 +60,7 @@ if ( $full_clone ) {
 	}
 
 	$is_shallow = ( 'true' === git_output( $git, 'rev-parse --is-shallow-repository' ) );
-	$fetch_cmd  = $is_shallow ? "{$git} fetch --quiet --unshallow origin" : "{$git} fetch --quiet origin";
+	$fetch_cmd  = $is_shallow ? "{$git} fetch --quiet --unshallow --tags origin" : "{$git} fetch --quiet --tags origin";
 } else {
 	$fetch_cmd = "{$git} fetch --quiet origin";
 }
