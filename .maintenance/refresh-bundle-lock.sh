@@ -39,9 +39,18 @@ cd "${WORKDIR}/bundle"
 DEFAULT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
 cp composer.lock "${WORKDIR}/before.lock"
 
-mapfile -t PACKAGES < <(
+# Read into a variable first: set -e does not see a jq failure inside a process
+# substitution, and composer update without package names updates everything.
+PACKAGE_LIST=$(
 	jq --raw-output '(.packages + ."packages-dev")[].name | select(startswith("wp-cli/") and . != "wp-cli/wp-cli")' composer.lock
 )
+
+if [[ -z "${PACKAGE_LIST}" ]]; then
+	echo "Found no wp-cli/* packages in the composer.lock of ${REPO}, not updating anything." >&2
+	exit 1
+fi
+
+mapfile -t PACKAGES <<<"${PACKAGE_LIST}"
 
 echo "Updating ${#PACKAGES[@]} packages in the composer.lock of ${REPO}..." >&2
 COMPOSER_ROOT_VERSION="dev-${DEFAULT_BRANCH}" composer update "${PACKAGES[@]}" \
