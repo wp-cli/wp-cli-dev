@@ -87,12 +87,20 @@ class DoctorCommandTest extends GitHub_TestCase {
 		$this->assertStringContainsString( 'does not report scopes', $result['checks']['scopes']['message'] );
 	}
 
-	public function test_github_app_installation_token_with_empty_oauth_scopes_header_passes(): void {
-		$result = $this->run_doctor( 'ghs_exampletoken123', [ 'X-OAuth-Scopes' => '   ' ] );
+	public function test_github_app_user_token_with_whitespace_oauth_scopes_header_passes(): void {
+		$result = $this->run_doctor( 'ghu_exampletoken123', [ 'X-OAuth-Scopes' => '   ' ] );
 
 		$this->assertSame( 0, $result['exit_code'] );
 		$this->assertSame( 'ok', $result['checks']['scopes']['status'] );
 		$this->assertStringContainsString( 'does not report scopes', $result['checks']['scopes']['message'] );
+	}
+
+	public function test_classic_pat_with_comma_only_oauth_scopes_header_fails(): void {
+		$result = $this->run_doctor( 'ghp_exampletoken123', [ 'X-OAuth-Scopes' => ' , ' ] );
+
+		$this->assertSame( 1, $result['exit_code'] );
+		$this->assertSame( 'error', $result['checks']['scopes']['status'] );
+		$this->assertStringContainsString( 'lacks the `repo` or `public_repo` scope', $result['checks']['scopes']['message'] );
 	}
 
 	public function test_fine_grained_pat_without_oauth_scopes_header_passes(): void {

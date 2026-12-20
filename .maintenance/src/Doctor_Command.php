@@ -91,7 +91,7 @@ final class Doctor_Command {
 	}
 
 	private function check_scopes( $scopes, $token = '' ) {
-		// Fine-grained PATs omit X-OAuth-Scopes; GitHub App tokens (ghu_, ghs_) send an empty header.
+		// Fine-grained PATs omit X-OAuth-Scopes; GitHub App user tokens (ghu_) send an empty header.
 		if ( null === $scopes || ( '' === trim( (string) $scopes ) && self::is_per_repo_token( $token ) ) ) {
 			return $this->result( 'scopes', 'ok', 'Token does not report scopes; access is checked per repository.' );
 		}
@@ -106,7 +106,7 @@ final class Doctor_Command {
 	}
 
 	/**
-	 * Whether a token uses per-repository permissions rather than classic OAuth scopes.
+	 * Whether a user token uses per-repository permissions rather than classic OAuth scopes.
 	 *
 	 * @param mixed $token
 	 * @return bool
@@ -116,7 +116,7 @@ final class Doctor_Command {
 			return false;
 		}
 
-		foreach ( [ 'ghu_', 'ghs_', 'github_pat_' ] as $prefix ) {
+		foreach ( [ 'ghu_', 'github_pat_' ] as $prefix ) {
 			if ( 0 === strpos( $token, $prefix ) ) {
 				return true;
 			}
