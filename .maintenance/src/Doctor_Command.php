@@ -84,25 +84,45 @@ final class Doctor_Command {
 		list( $user, $headers ) = $result;
 
 		$checks[] = $this->result( 'account', 'ok', "Authenticated as {$user->login}." );
-		$checks[] = $this->check_scopes( $headers['x-oauth-scopes'] );
+		$checks[] = $this->check_scopes( $headers['x-oauth-scopes'], $auth['token'] );
 		$checks[] = $this->check_rate_limit();
 
 		return $checks;
 	}
 
-	private function check_scopes( $scopes ) {
-		// Fine-grained tokens and GitHub App tokens do not report scopes.
-		if ( null === $scopes ) {
+	private function check_scopes( $scopes, $token = '' ) {
+		// Fine-grained PATs omit X-OAuth-Scopes; GitHub App user tokens (ghu_) send an empty header.
+		if ( null === $scopes || ( '' === trim( (string) $scopes ) && self::is_per_repo_token( $token ) ) ) {
 			return $this->result( 'scopes', 'ok', 'Token does not report scopes; access is checked per repository.' );
 		}
 
-		$scopes = array_map( 'trim', explode( ',', $scopes ) );
+		$scopes = array_filter( array_map( 'trim', explode( ',', (string) $scopes ) ) );
 
 		if ( ! array_intersect( [ 'repo', 'public_repo' ], $scopes ) ) {
 			return $this->result( 'scopes', 'error', 'Token lacks the `repo` or `public_repo` scope, so it cannot change repositories. Run `gh auth refresh -s repo`.' );
 		}
 
 		return $this->result( 'scopes', 'ok', 'Token scopes: ' . implode( ', ', $scopes ) . '.' );
+	}
+
+	/**
+	 * Whether a user token uses per-repository permissions rather than classic OAuth scopes.
+	 *
+	 * @param mixed $token
+	 * @return bool
+	 */
+	private static function is_per_repo_token( $token ) {
+		if ( ! is_string( $token ) ) {
+			return false;
+		}
+
+		foreach ( [ 'ghu_', 'github_pat_' ] as $prefix ) {
+			if ( 0 === strpos( $token, $prefix ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function check_rate_limit() {
