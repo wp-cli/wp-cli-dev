@@ -252,7 +252,7 @@
         "wp-cli/widget-command": "dev-main",
         "wp-cli/wp-cli": "dev-main",
         "wp-cli/wp-cli-bundle": "dev-main",
-        "wp-cli/wp-cli-tests": "dev-main",
+        "wp-cli/wp-cli-tests": "dev-main as 5.x-dev",
         "wp-cli/wp-config-transformer": "dev-main as 1.2.x-dev",
         "wp-cli/wp-super-cache-cli": "dev-main"
     },
