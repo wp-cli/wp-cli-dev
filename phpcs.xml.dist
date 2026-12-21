@@ -71,4 +71,11 @@
 		<exclude-pattern>*/.maintenance/peek.php</exclude-pattern>
 	</rule>
 
+	<!-- These are stand-alone scripts run from the command line, outside of WP-CLI,
+		 so they cannot use WP_CLI::halt() to set their exit code. -->
+	<rule ref="Generic.PHP.ForbiddenFunctions">
+		<exclude-pattern>*/.maintenance/peek.php</exclude-pattern>
+		<exclude-pattern>*/.maintenance/refresh-repository.php</exclude-pattern>
+	</rule>
+
 </ruleset>
