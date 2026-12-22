@@ -130,7 +130,7 @@ XML;
 		$iml_xml->load( self::get_project_iml_path() );
 		$iml_xml_content_node = $iml_xml->getElementsByTagName( 'component' )->item( 0 )
 										->getElementsByTagName( 'content' )->item( 0 );
-		$xpath                = new DomXpath( $iml_xml );
+		$xpath                = new DOMXPath( $iml_xml );
 
 		foreach ( $folders_to_exclude as $folder ) {
 			$attributevalue = "file://\$MODULE_DIR\$/{$folder}";

@@ -1,0 +1,29 @@
+parameters:
+  level: 5
+  paths:
+    - .maintenance
+    - tests
+  excludePaths:
+    - tests/phpstan/scan-files.php
+  scanDirectories:
+    - vendor/wp-cli/wp-cli/php
+    - vendor/wp-cli/wp-cli/bundle/rmccue/requests/src
+  scanFiles:
+    - tests/phpstan/scan-files.php
+    - vendor/wp-cli/wp-cli-tests/tests/includes/TestCase.php
+  treatPhpDocTypesAsCertain: false
+  dynamicConstantNames:
+    - WP_CLI
+  ignoreErrors:
+    # PHPStan's proc_open() stub does not accept the PHP 7.4+ ['redirect', <fd>] descriptor.
+    -
+      identifier: argument.type
+      message: '#^Parameter \#2 \$descriptor_spec of function proc_open expects .*, array\{resource, array\{''pipe'', ''w''\}, array\{''redirect'', 1\}\} given\.$#'
+      path: .maintenance/peek.php
+      reportUnmatched: false
+    # Deprecated in PHP 8.5+, guarded by PHP_VERSION_ID < 80100 for PHP 7.x/8.0 compatibility.
+    -
+      identifier: method.deprecated
+      message: '#^Call to deprecated method setAccessible\(\) of class ReflectionProperty\.$#'
+      path: tests/*
+      reportUnmatched: false

@@ -178,7 +178,14 @@ final class Dependencies_Command {
 	public function update( $args, $assoc_args ) {
 		$dry_run   = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
 		$confirmed = (bool) Utils\get_flag_value( $assoc_args, 'yes', false );
-		$packages  = array_values( array_filter( array_map( 'trim', explode( ',', (string) Utils\get_flag_value( $assoc_args, 'packages', '' ) ) ), 'strlen' ) );
+		$packages  = array_values(
+			array_filter(
+				array_map( 'trim', explode( ',', (string) Utils\get_flag_value( $assoc_args, 'packages', '' ) ) ),
+				static function ( $package ) {
+					return '' !== $package;
+				}
+			)
+		);
 		$repos     = $args ? array_values( array_unique( array_map( [ GitHub::class, 'qualify_repo' ], $args ) ) ) : [ Bundle::REPO ];
 
 		foreach ( $packages as $package ) {
