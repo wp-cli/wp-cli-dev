@@ -489,7 +489,7 @@ class PeekDisplay {
 function peek_drain( $srv, PeekDisplay $disp ) {
 	while ( true ) {
 		$data = @stream_socket_recvfrom( $srv, 131072 );
-		if ( false === $data || '' === $data || null === $data ) {
+		if ( false === $data || '' === $data ) {
 			return;
 		}
 		$parts = explode( PEEK_SEP, $data, 3 );
@@ -508,7 +508,7 @@ function peek_kill_tree( $proc, $signo ) {
 	if ( ! $status['running'] ) {
 		return;
 	}
-	$pids     = array( (int) $status['pid'] );
+	$pids     = array( $status['pid'] );
 	$children = array();
 	@exec( 'ps -A -o pid= -o ppid= 2>/dev/null', $rows );
 	foreach ( (array) $rows as $row ) {
@@ -672,7 +672,7 @@ function peek_cmd_serve( array $argv ) {
 	$exit     = null;
 	while ( true ) {
 		$status = proc_get_status( $proc );
-		if ( ! $status['running'] && null === $exit ) {
+		if ( ! $status['running'] ) {
 			$exit = $status['exitcode'];
 		}
 		$read = array( $srv );
@@ -711,7 +711,7 @@ function peek_cmd_serve( array $argv ) {
 		fwrite( STDOUT, $held );
 		fflush( STDOUT );
 	}
-	return null === $exit ? 0 : $exit;
+	return $exit;
 }
 
 function peek_main( array $argv ) {
@@ -725,4 +725,4 @@ function peek_main( array $argv ) {
 	return peek_cmd_serve( $argv );
 }
 
-exit( peek_main( $argv ) );
+exit( peek_main( isset( $argv ) ? $argv : array() ) );

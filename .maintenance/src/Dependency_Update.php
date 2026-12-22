@@ -246,7 +246,14 @@ final class Dependency_Update {
 			return null;
 		}
 
-		return array_values( array_filter( array_map( 'trim', explode( "\n", $result['stdout'] ) ), 'strlen' ) );
+		return array_values(
+			array_filter(
+				array_map( 'trim', explode( "\n", $result['stdout'] ) ),
+				static function ( $line ) {
+					return '' !== $line;
+				}
+			)
+		);
 	}
 
 	private static function plan( $repo, array $packages, array $files ) {

@@ -113,8 +113,8 @@ final class Release_Plan {
 	 *
 	 * @param string   $repo          Repository name, including the org.
 	 * @param string[] $tags          Names of all tags of the repository.
-	 * @param object[] $milestones    All milestones, open and closed, with
-	 *                                `title`, `state` and `open_issues`.
+	 * @param object{title: string, state: string, open_issues: int}[] $milestones All milestones, open and closed, with
+	 *                                                                            `title`, `state` and `open_issues`.
 	 * @param object[] $pull_requests Pull requests merged into the default
 	 *                                branch since the latest version tag, with
 	 *                                `number`, `title`, `user` and `milestone`,

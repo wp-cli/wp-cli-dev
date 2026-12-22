@@ -145,9 +145,10 @@ abstract class GitHub_TestCase extends TestCase {
 	/**
 	 * Takes a recorded object and overrides some of its fields.
 	 *
-	 * @param string $name      Fixture name.
-	 * @param int    $index     Index of the object, for fixtures holding a list.
-	 * @param array  $overrides Field => value, objects given as arrays.
+	 * @param string   $name      Fixture name.
+	 * @param int|null $index     Index of the object, for fixtures holding a list,
+	 *                            or null for a single object.
+	 * @param array    $overrides Field => value, objects given as arrays.
 	 *
 	 * @return object
 	 */
