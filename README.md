@@ -280,6 +280,8 @@ Close the already released milestones.
 wp maintenance release close-released [<repo>...] [--bundle] [--all]
 ~~~
 
+Draft releases and pre-releases are ignored.
+
 **OPTIONS**
 
 	[<repo>...]
