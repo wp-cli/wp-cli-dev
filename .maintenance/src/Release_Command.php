@@ -9,6 +9,8 @@ final class Release_Command {
 	/**
 	 * Close the already released milestones.
 	 *
+	 * Draft releases and pre-releases are ignored.
+	 *
 	 * ## OPTIONS
 	 *
 	 * [<repo>...]
@@ -36,9 +38,14 @@ final class Release_Command {
 			foreach ( $milestones as $milestone ) {
 				WP_CLI::log( "Checking milestone '{$milestone->title}'..." );
 				foreach ( $releases as $release ) {
+					if ( ! empty( $release->draft ) || ! empty( $release->prerelease ) ) {
+						continue;
+					}
+
 					if ( $release->tag_name === $milestone->title || "v{$milestone->title}" === $release->tag_name ) {
 						WP_CLI::log( "Found matching release '{$release->tag_name}', closing milestone '{$milestone->title}'..." );
 						GitHub::close_milestone( $repo, $milestone->number );
+						break;
 					}
 				}
 			}

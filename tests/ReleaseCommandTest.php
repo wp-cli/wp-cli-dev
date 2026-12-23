@@ -137,6 +137,96 @@ class ReleaseCommandTest extends GitHub_TestCase {
 		);
 	}
 
+	public function test_close_released_skips_draft_and_prerelease_releases(): void {
+		$releases = [
+			[
+				'tag_name'   => 'v1.0.0',
+				'draft'      => false,
+				'prerelease' => false,
+			],
+			[
+				'tag_name'   => '1.0.1',
+				'draft'      => false,
+				'prerelease' => false,
+			],
+			[
+				'tag_name'   => 'v1.1.0',
+				'draft'      => true,
+				'prerelease' => false,
+			],
+			[
+				'tag_name'   => 'v1.2.0',
+				'draft'      => false,
+				'prerelease' => true,
+			],
+			[
+				'tag_name'   => 'v1.3.0',
+				'draft'      => true,
+				'prerelease' => false,
+			],
+			[
+				'tag_name'   => 'v1.3.0',
+				'draft'      => false,
+				'prerelease' => false,
+			],
+			[
+				'tag_name'   => '1.3.0',
+				'draft'      => false,
+				'prerelease' => false,
+			],
+		];
+
+		$this->respond(
+			'GET',
+			self::REPO . '/releases',
+			array_map(
+				function ( $overrides ) {
+					return $this->fixture_object( 'release', null, $overrides );
+				},
+				$releases
+			)
+		);
+
+		$milestones = [
+			1 => '1.0.0',
+			2 => '1.0.1',
+			3 => '1.1.0',
+			4 => '1.2.0',
+			5 => '1.3.0',
+			6 => '1.4.0',
+		];
+		$open       = [];
+		foreach ( $milestones as $number => $title ) {
+			$open[] = $this->fixture_object(
+				'milestone',
+				null,
+				[
+					'number' => $number,
+					'title'  => $title,
+					'state'  => 'open',
+				]
+			);
+			$this->respond( 'PATCH', self::REPO . "/milestones/{$number}", $this->fixture( 'milestone' ) );
+		}
+		$this->respond( 'GET', self::REPO . '/milestones', $open );
+
+		( new Release_Command() )->close_released( [ 'block-command' ], [] );
+
+		$this->assertSame(
+			[
+				'PATCH https://api.github.com/repos/wp-cli/block-command/milestones/1',
+				'PATCH https://api.github.com/repos/wp-cli/block-command/milestones/2',
+				'PATCH https://api.github.com/repos/wp-cli/block-command/milestones/5',
+			],
+			$this->writes()
+		);
+
+		foreach ( $this->writes() as $write ) {
+			$payload = $this->sent_data[ array_search( $write, $this->requests, true ) ];
+			$this->assertSame( 'closed', $payload->state );
+		}
+	}
+
 	public function test_generate_publishes_the_release_and_closes_the_milestone(): void {
 		$this->repository( [ 4 => '1.0.1' ] );
 
