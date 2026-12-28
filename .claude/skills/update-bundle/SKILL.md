@@ -39,8 +39,9 @@ wp maintenance release plan --bundle --format=json > "$SCRATCH/plan.json"
 Stop if `doctor` reports a failed check. Stop as well if it reports `gh`,
 `jq` or `composer` as missing: `doctor` only warns about them, but this skill
 needs all three, and finding out in phase 4 would leave tags without lockfile
-updates. The plan takes a few hundred API requests, so the rate limit `doctor`
-shows should leave room for that.
+updates. For the same reason, stop if `composer --version` is older than 2.7.
+The plan takes a few hundred API requests, so the rate limit `doctor` shows
+should leave room for that.
 
 `--bundle` covers every package in the composer.lock of wp-cli/wp-cli-bundle:
 the `*-command` packages, plus wp-cli-tests, php-cli-tools, spyc and
@@ -232,8 +233,10 @@ the lockfile has caught up. Preview, then open the PR:
 
 The script moves the `wp-cli/*` packages, never the framework, and only touches
 `composer.lock`. A third-party dependency moves only when a new release needs a
-newer version of it. In that case, check that this version is older than the
-Dependabot cooldown in the bundle's `.github/dependabot.yml`. If it isn't, stop
+newer version of it. In that case, check in the PR, right before merging it,
+that this version is older than the Dependabot cooldown in the bundle's
+`.github/dependabot.yml`. The dry run is not enough, as the script resolves the
+versions again when it opens or updates the PR. If the version is too new, stop
 and report it. If the script's `update-bundled-packages` PR is open already, the
 script updates that PR and prints its URL. No output on stdout means the
 lockfile is up to date already. Each package should end up on the tag created in
