@@ -230,17 +230,17 @@ the lockfile has caught up. Preview, then open the PR:
 .maintenance/refresh-bundle-lock.sh
 ```
 
-The script moves only the `wp-cli/*` packages, never the framework or
-third-party dependencies, and only touches `composer.lock`. If its
-`update-bundled-packages` PR is open already, the script updates that PR and
-prints its URL. No output on stdout means the lockfile is up to date already.
-Each package should end up on the tag created in phase 3. If one doesn't,
-find out why before merging, usually a constraint in the bundle's
-`composer.json`.
+The script moves the `wp-cli/*` packages, never the framework, and only touches
+`composer.lock`. A third-party dependency moves only when a new release needs a
+newer version of it. In that case, check that this version is older than the
+Dependabot cooldown in the bundle's `.github/dependabot.yml`. If it isn't, stop
+and report it. If the script's `update-bundled-packages` PR is open already, the
+script updates that PR and prints its URL. No output on stdout means the
+lockfile is up to date already. Each package should end up on the tag created in
+phase 3. If one doesn't, find out why before merging, usually a constraint in
+the bundle's `composer.json`.
 
-If Composer cannot resolve the update, for example because a new release
-needs a newer third-party dependency, that is a bigger issue. Stop and report
-it.
+If Composer cannot resolve the update, that is a bigger issue. Stop and report it.
 
 ### 4c. Automated tests: wp-cli/automated-tests
 
