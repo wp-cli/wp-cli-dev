@@ -5,7 +5,10 @@
 !/.github/
 !/.maintenance/
 !/.readme-partials/
+!/benchmarks/
 !/tests/
+
+/benchmarks/.runtime/
 
 # Only the skills of .claude/ are shared.
 /.claude/*
