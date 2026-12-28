@@ -8,8 +8,11 @@
 #
 # Only the wp-cli/* packages move, within the constraints of composer.json, and
 # only composer.lock changes. The wp-cli/wp-cli framework is left alone, as the
-# "Update wp-cli framework" workflow of the bundle takes care of it. So are
-# third-party dependencies, which Dependabot updates after a cooldown.
+# "Update wp-cli framework" workflow of the bundle takes care of it. Third-party
+# dependencies only move when a new release requires it. Dependabot takes care
+# of all other updates after a cooldown.
+#
+# Needs Composer 2.7 or later.
 #
 # With --dry-run, prints the changes without pushing anything. Prints the URL of
 # the pull request otherwise, or nothing when the lockfile is up to date.
@@ -53,13 +56,11 @@ fi
 mapfile -t PACKAGES <<<"${PACKAGE_LIST}"
 
 echo "Updating ${#PACKAGES[@]} packages in the composer.lock of ${REPO}..." >&2
+# Without --with-dependencies, Composer silently keeps the old version of a package
+# whose new release needs a newer third-party dependency than the locked one.
 COMPOSER_ROOT_VERSION="dev-${DEFAULT_BRANCH}" composer update "${PACKAGES[@]}" \
+	--with-dependencies --minimal-changes \
 	--no-install --no-scripts --no-plugins --no-interaction --no-progress >&2
-
-if git diff --quiet -- composer.lock; then
-	echo "The composer.lock of ${REPO} is up to date." >&2
-	exit 0
-fi
 
 # One "- name: old → new" line per package whose version or commit changed.
 CHANGES=$(
@@ -74,6 +75,12 @@ CHANGES=$(
 		| "- `\(.)`: \($old[.] // "new") → \($new[.] // "removed")"
 	'
 )
+
+# Composer may still have rewritten the metadata of packages that did not move.
+if [[ -z "${CHANGES}" ]]; then
+	echo "The composer.lock of ${REPO} is up to date." >&2
+	exit 0
+fi
 
 echo "${CHANGES}" >&2
 
